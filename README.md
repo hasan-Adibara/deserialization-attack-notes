@@ -69,6 +69,59 @@ The durable defense is architectural, not signature-based: never deserialize dat
 The recognition gap, seen once: on a telecom-sector engagement the client's remediation team closed the web-facing deserialization cookie and reported the class remediated -- the callback that still fired came from a Celery worker whose *result* payload was a pickle, fed by a job queue reachable from the internal segment. The surface inventory -- every place a blob crosses a trust edge -- is the actual finding, not the one cookie you happened to find.
 
 Deserialization is not a bug in one line of code -- it is an architecture that lets the attacker choose which classes your process loads, and until that architecture changes, every new gadget is a key you already handed out.
+## The dialectic: the strongest defense, stated honestly
+
+The strongest deserialization posture I have assessed: no native deserialization of untrusted data anywhere -- JSON with type-locked deserializers, Java codebases with a serialization filter (`jdk.serialFilter` / `ObjectInputFilter`) allowlisting exact classes, .NET services with BinaryFormatter removed at the source rather than blocked at the edge, gadget libraries (Commons-Collections, ysoserial-class dependencies) purged from the runtime classpath,. Stated that way, the magic-bytes story cannot happen: the filter refuses every gadget class and the classpath has no gadget.
+
+The bypass evolution, each rung from the field. Filters die to their granularity: an allowlist permitting `java.util.HashSet` has permitted the most common gadget root, and prefix-matching filters have been bypassed by inner classes for years. Classpath hygiene dies to the transitive dependency: the gadget library arrives through a reporting engine, and "we don't use Commons-Collections" is true of the source, false of the classpath. Type-locked JSON dies to the polymorphic type field: Jackson `@JsonTypeInfo` with default typing reintroduces attacker-controlled class selection through an otherwise safe parser. The honest residual risk is the authenticated attacker reaching the internal queue -- a threat-model conversation, not a patch.
+
+## End-to-end trace: one payload, from HTTP header to shell
+
+Follow one artifact: a serialized Java object smuggled in a cookie, ending at command execution.
+
+1. Surface. The tester observes a cookie whose value decodes to base64 starting with `rO0AB` -- the base64 of AC ED 00 05.
+2. Fingerprint. The tester sends malformed streams and reads the exceptions: `ClassNotFoundException` naming classes, stack frames naming the server.
+3. Chain selection. From the classpath map, the tester picks a Commons-Collections `Transformer` chain matching the observed versions and generates the payload offline.
+4. Delivery. 
+5. Gadget walk. The chain walks: `HashSet.readObject` invokes `hashCode`, then `TiedMapEntry`, then `InvokerTransformer.transform`, resolving to `Runtime.exec`.
+6. Result. The output is not returned -- this is blind -- so the tester uses `sleep 20` and reads the latency.
+
+The audit lesson: network telemetry for the chain is one normal request with a long cookie. Every hop after 4 runs inside the JVM's trusted paths -- the class survives WAFs and the fix is never at the edge.
+
+## Actor tiers: the same stream, three opponents
+
+Script kiddie: 
+
+Organized intrusion set: fingerprints exact library versions from error leakage, picks a chain that executes without exceptions, and confirms with a DNS callback rather than a sleep. Defenders see one 200 with a longer cookie; the only external trace is one DNS query.
+
+Advanced actor: brings a gadget chain written for the exact classpath, or plants the payload in a queue message that deserializes at boot -- dormant until the next service restart. No request ever carries the exploit; the exploit predates the exploitation. Detection requires filter alerts and queue content review, neither of which most estates have.
+
+## Detection engineering artifact: Sigma for the filter's shadow
+
+Who reads the serialization filter's log? Almost everyone configures the filter and nobody reads its output -- yet that log is the detection surface. The rule:
+
+```yaml
+title: Java Deserialization Filter Rejection of Gadget Classes
+status: experimental
+logsource:
+  category: application
+  product: jdk   # -Djdk.serialFilter with jdk.serialDebug or filter logging
+detection:
+  selection:
+    message|contains:
+      - 'ObjectInputFilter'
+      - 'REJECTED'
+  condition: selection
+falsepositives:
+  - legacy internal services sending newly-refused legitimate classes during migration
+level: high
+```
+
+False-positive budget, argued honestly: the filter log is noisy exactly once -- migration week. After stabilization, rejections are attempts to instantiate classes outside the permitted set: a broken legitimate flow or an attack.The cost you cannot waive: filter logging enabled (`-Djdk.serialDebug=reject`) -- the same flag change that closes the vulnerability. The rule is a verification instrument as much as a detector: if it never fires, the filter is probably not enabled, which is the more important finding.
+
+## What I would hunt next
+
+The magic-byte inventory: I would sweep every ingress -- cookies, headers, queues, caches -- for the serialization magic bytes of every runtime, because the estate's serialized surfaces are always larger than the architecture diagram claims.
 
 ---
 
