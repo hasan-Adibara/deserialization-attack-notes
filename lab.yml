@@ -1,0 +1,41 @@
+# Deserialization surface lab -- offline recognition drill, ~20 minutes.
+# PURPOSE: train the first half of the skill (blob recognition and static
+# decode-and-inspect) without ever loading a serialized object. No payload
+# generation, no execution, no network.
+#
+# SETUP:
+#   1. python v5-poc\deserialization-attack-notes-poc.py  # recognizer demo
+#   2. Practice decode-and-inspect on SAFE artifacts (your own test blobs):
+#        python3 -m pickletools.dis my-test.pkl      # static disassembly
+#        echo 'rO0AB...' | base64 -d | xxd | head -20  # Java magic check
+#        phpggc -i                                   # catalog listing only
+#   3. Build the surface inventory for one app (paper exercise):
+#        - sweep cookies, headers, cache keys, queue payloads for the
+#          signatures in the recognizer (rO0AB, O:, 8004, /wEP, 0408)
+#        - for each hit, record: blob lifetime (request / session /
+#          archive), who consumes it, and which trust edge it crosses
+#        - the inventory, not any single cookie, is the finding
+#
+# EMBEDDED FIXTURE (surface-inventory.yml -- shaped like a real triage note):
+#
+# surfaces:
+#   - location: "remember_me cookie"
+#     signature: "rO0AB"
+#     lifetime: session            # persists for session TTL
+#     consumer: "JVM filter chain"
+#     trust_edge: "internet -> app"
+#     reversible_probe: "DNS-only gadget variant"
+#   - location: "celery result backend"
+#     signature: "8004"
+#     lifetime: archive            # persists indefinitely
+#     consumer: "worker pool"      # renders on every consumer if poisoned
+#     trust_edge: "internal -> worker"
+#     reversible_probe: "benign marker class instantiation only"
+#
+# DRILL CHECKLIST (pass = all four):
+#   [ ] every signature in the recognizer matched against the real estate
+#   [ ] each surface tagged with lifetime and consuming process
+#   [ ] zero pickle.loads / ObjectInputStream calls in the drill itself
+#   [ ] inventory reviewed as a whole -- the class finding is the set
+#
+# ROLLBACK: nothing to roll back -- static analysis only; delete fixtures.
